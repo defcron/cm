@@ -214,7 +214,33 @@ cm -e -v <request...>        also print the execution notice to stderr
 cm --reset                    forget the stored id for a thread (next call starts fresh)
 cm --list-threads              list known threads and their conversation ids
 echo "hi" | cm                 read the message from stdin instead of argv
+cm -f photo.png "what is this?"    attach a file to this message (repeatable)
+cm -f a.png -f b.pdf "compare these"  attach several files to the same turn
+cm -F mystery.bin "what is this really?"  attach by real (magic-byte) mime type
+cm -v -F suspicious.jpg "hmm"      -v also prints how each mime type was picked
 ```
+
+`-f`/`--file <PATH>` attaches a file to the message you're sending, the same
+way dragging a file into the ChatGPT UI does. Pass it more than once to
+attach several files to the same turn. Images (by extension: png, jpg/jpeg,
+gif, webp, bmp, svg) are sent as vision input; anything else (PDF, txt, csv,
+json, docx, etc.) goes through Mirror's generic file-attachment support -
+see [COMPATIBILITY.md](../mirror-app/COMPATIBILITY.md) in the mirror-app repo.
+A message is optional when at least one `-f`/`-F` is given (`cm -f photo.png`
+alone just asks "what's in this file" implicitly, same as attaching with no
+caption in the ChatGPT UI).
+
+`-F`/`--filemagic <PATH>` uses the system `file --brief --mime-type`
+command to select the outgoing content part and data-URI MIME label. Detected
+images use `image_url`; other files use the generic `file` part and retain
+the original filename. `-f` and `-F` can be combined. Detection falls back to
+the extension if `file` is unavailable, fails, or returns no output.
+
+Mirror classifies generic `file` parts from their filename extension, so `-F`
+does not override the server's MIME choice for non-image detections. For
+example, text stored as `suspicious.jpg` is sent as a generic file by `cm`,
+but Mirror still classifies that filename as JPEG. Rename such files to the
+appropriate extension before attaching them when the server MIME matters.
 
 Multiple named threads (`-t`/`--thread`) let you run several independent
 persistent conversations side by side - e.g. `cm -t code ...` and
@@ -245,3 +271,23 @@ The setup tests use temporary home directories.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Development validation
+
+The repository selects nightly Rust for coverage attributes. Install
+`cargo-llvm-cov` and the toolchain's LLVM tools before building:
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+cargo fmt --check
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+```
+
+Artifact builds run a nested coverage gate by default: at least 98% functions,
+99% lines, and 97% regions across the library, binary, and integration tests.
+Benchmarks are tested separately because including their duplicate crate
+instantiation distorts the merged coverage report. `cargo check` and Clippy
+skip the nested gate; `CM_SKIP_COVERAGE_CHECK=1` explicitly skips it for local
+iteration. Run `cargo bench --bench attachment_benches` for attachment timings.
