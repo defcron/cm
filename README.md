@@ -175,6 +175,11 @@ Configure it with a `.env` file (copy `.env.example`) or real env vars:
 - `CM_STREAM` - `false` to disable streaming by default
 - `CM_STATE_DIR` - override the directory containing conversation state, an optional `.env`, and optional `prompts.yaml`
 
+Every authenticated request sends the configured token in both
+`Authorization: Bearer <token>` and `x-mirror-session-token: <token>`.
+The custom header contains only the token value, without the `Bearer` prefix.
+When no token is configured, both headers are omitted.
+
 For a quick session configuration:
 
 ```bash

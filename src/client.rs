@@ -278,7 +278,7 @@ pub async fn send_message(
     let url = format!("{}/v1/chat/completions", cfg.base_url);
     let mut req = client.post(&url).json(&body);
     if let Some(key) = &cfg.api_key {
-        req = req.bearer_auth(key);
+        req = req.bearer_auth(key).header("x-mirror-session-token", key);
     }
 
     let resp = req
@@ -659,6 +659,7 @@ exit 0
             assert_eq!(body["messages"][0]["role"], "user");
             assert_eq!(body["messages"][0]["content"], "hi there");
             assert!(req.contains("authorization: Bearer secret-key"));
+            assert!(req.contains("x-mirror-session-token: secret-key\r\n"));
             json_response(r#"{"choices":[{"message":{"content":"hello back"}}]}"#)
         })
         .await;
@@ -676,6 +677,8 @@ exit 0
         let cfg = test_config(port);
         serve_one(listener, |req| {
             let body = request_body(&req);
+            assert!(!req.contains("authorization:"));
+            assert!(!req.contains("x-mirror-session-token:"));
             assert_eq!(body["messages"][0]["role"], "system");
             assert_eq!(body["messages"][0]["content"], "be terse");
             assert_eq!(body["messages"][1]["role"], "user");
