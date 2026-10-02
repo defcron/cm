@@ -34,6 +34,9 @@ strip = true
 assert_cmd = "2"
 predicates = "3"
 criterion = { version = "0.5", default-features = false }
+# `time` only for tests (the chunked-stream mock server needs to space out
+# its writes); production builds of the binary don't pull it in.
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

@@ -10,7 +10,10 @@ mod support;
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use support::{json_response, request_body, spawn_mock_server, spawn_mock_server_multi};
+use support::{
+    json_response, request_body, spawn_mock_server, spawn_mock_server_multi,
+    spawn_trickling_sse_server,
+};
 
 fn cm_cmd(state_dir: &std::path::Path, base_url: &str) -> Command {
     let mut cmd = Command::cargo_bin("cm").unwrap();
@@ -372,6 +375,104 @@ fn streaming_mode_prints_the_reassembled_reply() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Hi"));
+}
+
+/// CM-07: when cm's own consumer goes away mid-reply - `cm ... | head` -
+/// cm must stop quietly. Rust's `println!` panics on a closed pipe, which
+/// used to turn this ordinary pipeline into a crash after the reply had
+/// already streamed correctly.
+#[test]
+fn a_consumer_that_closes_the_pipe_mid_reply_does_not_crash_cm() {
+    let dir = tempfile::tempdir().unwrap();
+    // A long reply delivered slowly, so the pipe is still open when cm
+    // starts writing and is definitely closed by the time it writes the
+    // later pieces.
+    let pieces: Vec<String> = (0..8)
+        .map(|i| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"piece{i} \"}}}}]}}\n\n"))
+        .chain(std::iter::once("data: [DONE]\n\n".to_string()))
+        .collect();
+    let port = spawn_trickling_sse_server(pieces);
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_cm"))
+        .arg("hi there")
+        .env("CM_STATE_DIR", dir.path())
+        .env("CM_BASE_URL", format!("http://127.0.0.1:{port}"))
+        .env("CM_MODEL", "auto")
+        .env("CM_THREAD", "default")
+        .env("CM_STREAM", "true")
+        .env_remove("CM_API_KEY")
+        .env_remove("MIRROR_API_KEY")
+        .env_remove("MIRROR_API_KEYS")
+        .env_remove("OPENAI_API_KEY")
+        .current_dir(dir.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // Take a sip of the reply, then drop the read end so every later write
+    // from cm gets EPIPE - the same thing `| head -c N` does.
+    {
+        use std::io::Read;
+        let mut stdout = child.stdout.take().unwrap();
+        let mut buf = [0u8; 1];
+        let _ = stdout.read(&mut buf);
+    }
+
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("panicked"),
+        "cm panicked when its consumer closed the pipe: {stderr}"
+    );
+    assert!(
+        output.status.success(),
+        "cm should exit cleanly when its consumer leaves, got {:?}: {stderr}",
+        output.status
+    );
+}
+
+/// A stream that stops without ever sending [DONE] has to fail rather than
+/// hand back a partial reply as if it were the whole answer.
+#[test]
+fn a_truncated_stream_fails_instead_of_returning_a_partial_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = spawn_mock_server(|_req| {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\r\n\r\n";
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{}",
+            sse.len(),
+            sse
+        )
+        .into_bytes()
+    });
+    cm_cmd(dir.path(), &format!("http://127.0.0.1:{port}"))
+        .args(["hi there"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("before [DONE]"));
+}
+
+/// Mirror signals a mid-stream failure with an error envelope and *then*
+/// still sends [DONE]; that must not read as a successful empty answer.
+#[test]
+fn a_mid_stream_error_envelope_fails_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = spawn_mock_server(|_req| {
+        let sse = "data: {\"error\":{\"type\":\"server_error\",\"code\":\"upstream_failure\",\"message\":\"Generation failed\"}}\r\n\r\ndata: [DONE]\r\n\r\n";
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{}",
+            sse.len(),
+            sse
+        )
+        .into_bytes()
+    });
+    cm_cmd(dir.path(), &format!("http://127.0.0.1:{port}"))
+        .args(["hi there"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Generation failed"));
 }
 
 #[test]

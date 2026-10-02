@@ -296,12 +296,25 @@ pub async fn run(cli: Cli) -> Result<()> {
                 .map_err(|e| anyhow::anyhow!("executing shell command: {e}"))?;
         }
     } else {
-        if !stream {
-            println!("{}", result.reply);
+        // Deliberately not `println!`: those macros panic outright when stdout
+        // is a closed pipe, which is exactly what `cm ... | head` produces.
+        // The SSE reader already treats a vanished consumer as "the consumer
+        // got what it asked for", so this trailing newline has to be just as
+        // forgiving - while any other write failure is still a real failure
+        // and gets reported.
+        let mut out = std::io::stdout().lock();
+        let written = if !stream {
+            out.write_all(result.reply.as_bytes())
         } else if !result.reply.ends_with('\n') {
-            println!();
+            out.write_all(b"\n")
+        } else {
+            Ok(())
+        };
+        match written.and_then(|()| out.flush()) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(err) => return Err(anyhow::anyhow!("writing the reply to stdout: {err}")),
         }
-        std::io::stdout().flush().ok();
     }
 
     if let Some(id) = &result.conversation_id {
