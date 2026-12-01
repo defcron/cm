@@ -273,6 +273,10 @@ The shell tests use a local mock API and isolated Bash sessions; they do not
 contact a live model. Set `CM_TEST_BASH=/path/to/bash` to select the test shell.
 The setup tests use temporary home directories.
 
+## Sponsorship
+
+[Support maintenance of cm through GitHub Sponsors](https://github.com/sponsors/defcron).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
